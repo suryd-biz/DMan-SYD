@@ -68,7 +68,7 @@ fun BrowserScreen(
 ) {
     val focusManager = LocalFocusManager.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var addressText by remember { mutableStateOf(HOME_URL) }
+    var addressText by remember { mutableStateOf("") }
     var loadProgress by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
     var canGoForward by remember { mutableStateOf(false) }
@@ -169,7 +169,7 @@ fun BrowserScreen(
                     ) {
                         Icon(Icons.Rounded.ChevronRight, contentDescription = "Maju")
                     }
-                    IconButton(onClick = { navigateTo(HOME_URL) }) {
+                    IconButton(onClick = { addressText = ""; webViewRef?.loadUrl("about:blank") }) {
                         Icon(Icons.Rounded.Home, contentDescription = "Beranda")
                     }
                     IconButton(onClick = {
@@ -221,13 +221,13 @@ fun BrowserScreen(
                         }
 
                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                            if (!url.isNullOrBlank()) addressText = url
+                            if (!url.isNullOrBlank() && url != "about:blank") addressText = url
                             canGoBack = view?.canGoBack() == true
                             canGoForward = view?.canGoForward() == true
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
-                            if (!url.isNullOrBlank()) addressText = url
+                            if (!url.isNullOrBlank() && url != "about:blank") addressText = url
                             canGoBack = view?.canGoBack() == true
                             canGoForward = view?.canGoForward() == true
                         }
@@ -255,7 +255,6 @@ fun BrowserScreen(
                         )
                     }
 
-                    loadUrl(HOME_URL)
                     webViewRef = this
                 }
             }
