@@ -7,9 +7,10 @@ import android.database.sqlite.SQLiteOpenHelper
 import id.biz.suryadi.dmansyd.model.DownloadPart
 import id.biz.suryadi.dmansyd.model.DownloadStatus
 import id.biz.suryadi.dmansyd.model.DownloadTask
+import id.biz.suryadi.dmansyd.model.FileCategory
 
 class DownloadDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, "dman_syd.db", null, 1) {
+    SQLiteOpenHelper(context, "dman_syd.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -26,6 +27,7 @@ class DownloadDatabaseHelper(context: Context) :
                 is_resumable INTEGER NOT NULL DEFAULT 0,
                 part_count INTEGER NOT NULL DEFAULT 4,
                 error_message TEXT NOT NULL DEFAULT '',
+                category TEXT NOT NULL DEFAULT 'OTHERS',
                 created_at INTEGER NOT NULL
             )
             """.trimIndent()
@@ -45,7 +47,11 @@ class DownloadDatabaseHelper(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Migrasi skema di masa mendatang
+        if (oldVersion < 2) {
+            runCatching {
+                db.execSQL("ALTER TABLE downloads ADD COLUMN category TEXT NOT NULL DEFAULT 'OTHERS'")
+            }
+        }
     }
 
     @Synchronized
@@ -61,6 +67,7 @@ class DownloadDatabaseHelper(context: Context) :
             put("is_resumable", if (task.isResumable) 1 else 0)
             put("part_count", task.partCount)
             put("error_message", task.errorMessage)
+            put("category", task.category.name)
             put("created_at", task.createdAt)
         }
         return writableDatabase.insert("downloads", null, values)
@@ -79,6 +86,7 @@ class DownloadDatabaseHelper(context: Context) :
             put("is_resumable", if (task.isResumable) 1 else 0)
             put("part_count", task.partCount)
             put("error_message", task.errorMessage)
+            put("category", task.category.name)
         }
         writableDatabase.update("downloads", values, "id = ?", arrayOf(task.id.toString()))
     }
@@ -99,11 +107,22 @@ class DownloadDatabaseHelper(context: Context) :
                 val statusName = cursor.getString(cursor.getColumnIndexOrThrow("status"))
                 val status = runCatching { DownloadStatus.valueOf(statusName) }
                     .getOrDefault(DownloadStatus.PAUSED)
+                val fileName = cursor.getString(cursor.getColumnIndexOrThrow("file_name"))
+                val catIdx = cursor.getColumnIndex("category")
+                val rawCat = if (catIdx >= 0) cursor.getString(catIdx) else null
+                val category = runCatching { FileCategory.valueOf(rawCat ?: "") }
+                    .getOrElse { FileCategory.detect(fileName) }
+                val resolvedCategory = if (category == FileCategory.OTHERS || category == FileCategory.ALL) {
+                    FileCategory.detect(fileName)
+                } else {
+                    category
+                }
+
                 list.add(
                     DownloadTask(
                         id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
                         url = cursor.getString(cursor.getColumnIndexOrThrow("url")),
-                        fileName = cursor.getString(cursor.getColumnIndexOrThrow("file_name")),
+                        fileName = fileName,
                         tempFilePath = cursor.getString(cursor.getColumnIndexOrThrow("temp_file_path")),
                         finalUri = cursor.getString(cursor.getColumnIndexOrThrow("final_uri")),
                         totalBytes = cursor.getLong(cursor.getColumnIndexOrThrow("total_bytes")),
@@ -112,6 +131,7 @@ class DownloadDatabaseHelper(context: Context) :
                         isResumable = cursor.getInt(cursor.getColumnIndexOrThrow("is_resumable")) == 1,
                         partCount = cursor.getInt(cursor.getColumnIndexOrThrow("part_count")),
                         errorMessage = cursor.getString(cursor.getColumnIndexOrThrow("error_message")),
+                        category = resolvedCategory,
                         createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at"))
                     )
                 )
@@ -135,10 +155,16 @@ class DownloadDatabaseHelper(context: Context) :
                 val statusName = cursor.getString(cursor.getColumnIndexOrThrow("status"))
                 val status = runCatching { DownloadStatus.valueOf(statusName) }
                     .getOrDefault(DownloadStatus.PAUSED)
+                val fileName = cursor.getString(cursor.getColumnIndexOrThrow("file_name"))
+                val catIdx = cursor.getColumnIndex("category")
+                val rawCat = if (catIdx >= 0) cursor.getString(catIdx) else null
+                val category = runCatching { FileCategory.valueOf(rawCat ?: "") }
+                    .getOrElse { FileCategory.detect(fileName) }
+
                 return DownloadTask(
                     id = cursor.getLong(cursor.getColumnIndexOrThrow("id")),
                     url = cursor.getString(cursor.getColumnIndexOrThrow("url")),
-                    fileName = cursor.getString(cursor.getColumnIndexOrThrow("file_name")),
+                    fileName = fileName,
                     tempFilePath = cursor.getString(cursor.getColumnIndexOrThrow("temp_file_path")),
                     finalUri = cursor.getString(cursor.getColumnIndexOrThrow("final_uri")),
                     totalBytes = cursor.getLong(cursor.getColumnIndexOrThrow("total_bytes")),
@@ -147,6 +173,7 @@ class DownloadDatabaseHelper(context: Context) :
                     isResumable = cursor.getInt(cursor.getColumnIndexOrThrow("is_resumable")) == 1,
                     partCount = cursor.getInt(cursor.getColumnIndexOrThrow("part_count")),
                     errorMessage = cursor.getString(cursor.getColumnIndexOrThrow("error_message")),
+                    category = category,
                     createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at"))
                 )
             }

@@ -1,11 +1,14 @@
 package id.biz.suryadi.dmansyd.ui
 
+import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,23 +22,43 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Android
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.ClearAll
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -45,12 +68,14 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -73,6 +98,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,6 +108,9 @@ import id.biz.suryadi.dmansyd.data.AppSettings
 import id.biz.suryadi.dmansyd.engine.DownloadEngine
 import id.biz.suryadi.dmansyd.model.DownloadStatus
 import id.biz.suryadi.dmansyd.model.DownloadTask
+import id.biz.suryadi.dmansyd.model.FileCategory
+import id.biz.suryadi.dmansyd.model.SortOption
+import id.biz.suryadi.dmansyd.service.DownloadScheduler
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,13 +124,52 @@ fun MainScreen(
     val settings by engine.preferences.settings.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedCategory by remember { mutableStateOf(FileCategory.ALL) }
+    var sortOption by remember { mutableStateOf(SortOption.NEWEST) }
+    var searchActive by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+
     var showAddDialog by remember { mutableStateOf(false) }
-    var prefillUrl by remember { mutableStateOf("") }
+    var showBatchDialog by remember { mutableStateOf(false) }
+    var showSchedulerDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
 
+    var prefillUrl by remember { mutableStateOf("") }
     var refreshTarget by remember { mutableStateOf<DownloadTask?>(null) }
     var deleteTarget by remember { mutableStateOf<DownloadTask?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val json = engine.exportTasksToJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(context, "Backup berhasil disimpan", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "Gagal menyimpan backup", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: ""
+                val count = engine.importTasksFromJson(json)
+                Toast.makeText(context, "$count tautan berhasil diimpor", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "File backup tidak valid", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
@@ -121,8 +189,8 @@ fun MainScreen(
     val finishedCount = tasks.count { it.status == DownloadStatus.COMPLETED }
     val errorCount = tasks.count { it.status == DownloadStatus.ERROR }
 
-    val filteredTasks = remember(tasks, selectedTab) {
-        when (selectedTab) {
+    val filteredTasks = remember(tasks, selectedTab, selectedCategory, searchQuery, sortOption) {
+        val byTab = when (selectedTab) {
             1 -> tasks.filter {
                 it.status == DownloadStatus.DOWNLOADING ||
                     it.status == DownloadStatus.PROBING ||
@@ -133,71 +201,198 @@ fun MainScreen(
             3 -> tasks.filter { it.status == DownloadStatus.ERROR }
             else -> tasks
         }
+        val byCat = if (selectedCategory == FileCategory.ALL) {
+            byTab
+        } else {
+            byTab.filter { it.category == selectedCategory }
+        }
+        val bySearch = if (searchQuery.isBlank()) {
+            byCat
+        } else {
+            val q = searchQuery.trim().lowercase()
+            byCat.filter {
+                it.fileName.lowercase().contains(q) || it.url.lowercase().contains(q)
+            }
+        }
+        when (sortOption) {
+            SortOption.NEWEST -> bySearch.sortedByDescending { it.createdAt }
+            SortOption.NAME_ASC -> bySearch.sortedBy { it.fileName.lowercase() }
+            SortOption.SIZE_DESC -> bySearch.sortedByDescending { it.totalBytes }
+        }
     }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Column {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text(
-                                text = "DMan SYD",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                if (searchActive) {
+                    TopAppBar(
+                        title = {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                placeholder = { Text("Cari nama file atau URL...") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
                             )
-                            Text(
-                                text = "Download/${settings.subFolder}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    actions = {
-                        IconButton(onClick = {
-                            engine.preferences.update { it.copy(isDarkMode = !it.isDarkMode) }
-                        }) {
-                            Icon(
-                                imageVector = if (settings.isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                contentDescription = "Ganti Tema"
-                            )
-                        }
-                        IconButton(onClick = { showSettingsSheet = true }) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "Pengaturan")
-                        }
-                        Box {
-                            IconButton(onClick = { showTopMenu = true }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = "Aksi Lain")
+                        },
+                        actions = {
+                            IconButton(onClick = {
+                                searchQuery = ""
+                                searchActive = false
+                            }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Tutup Pencarian")
                             }
-                            DropdownMenu(
-                                expanded = showTopMenu,
-                                onDismissRequest = { showTopMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Lanjutkan Semua") },
-                                    leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
-                                    onClick = {
-                                        showTopMenu = false
-                                        engine.resumeAll()
-                                    }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    )
+                } else {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    text = "DMan SYD",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Jeda Semua") },
-                                    leadingIcon = { Icon(Icons.Rounded.Pause, null) },
-                                    onClick = {
-                                        showTopMenu = false
-                                        engine.pauseAll()
-                                    }
+                                val subtitleParts = buildList {
+                                    add("Download/${settings.subFolder}")
+                                    if (settings.speedLimitEnabled) add("Limit ${settings.speedLimitKBps} KB/s")
+                                    if (settings.wifiOnly) add("Wi-Fi Only")
+                                    if (settings.schedulerEnabled) add("Terjadwal")
+                                }
+                                Text(
+                                    text = subtitleParts.joinToString(" | "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        actions = {
+                            IconButton(onClick = { searchActive = true }) {
+                                Icon(Icons.Rounded.Search, contentDescription = "Cari")
+                            }
+                            Box {
+                                IconButton(onClick = { showSortMenu = true }) {
+                                    Icon(Icons.Rounded.Sort, contentDescription = "Urutkan")
+                                }
+                                DropdownMenu(
+                                    expanded = showSortMenu,
+                                    onDismissRequest = { showSortMenu = false }
+                                ) {
+                                    SortOption.entries.forEach { opt ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = if (opt == sortOption) "${opt.label} *" else opt.label,
+                                                    fontWeight = if (opt == sortOption) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            },
+                                            onClick = {
+                                                sortOption = opt
+                                                showSortMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(onClick = {
+                                engine.preferences.update { it.copy(isDarkMode = !it.isDarkMode) }
+                            }) {
+                                Icon(
+                                    imageVector = if (settings.isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                    contentDescription = "Ganti Tema"
+                                )
+                            }
+                            Box {
+                                IconButton(onClick = { showTopMenu = true }) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Menu")
+                                }
+                                DropdownMenu(
+                                    expanded = showTopMenu,
+                                    onDismissRequest = { showTopMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Batch Download") },
+                                        leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            showBatchDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Jadwal Unduh (Scheduler)") },
+                                        leadingIcon = { Icon(Icons.Rounded.Schedule, null) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            showSchedulerDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Pengaturan") },
+                                        leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            showSettingsSheet = true
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Lanjutkan Semua") },
+                                        leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            engine.resumeAll()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Jeda Semua") },
+                                        leadingIcon = { Icon(Icons.Rounded.Pause, null) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            engine.pauseAll()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Bersihkan yang Selesai") },
+                                        leadingIcon = { Icon(Icons.Rounded.ClearAll, null) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            val removed = engine.clearFinished()
+                                            Toast.makeText(context, "$removed riwayat selesai dibersihkan", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Backup Daftar (JSON)") },
+                                        leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            exportLauncher.launch("DMan-SYD-Backup.json")
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Restore Daftar (JSON)") },
+                                        leadingIcon = { Icon(Icons.Rounded.UploadFile, null) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        }
+                                    )
+                                }
+                            }
                         }
-                    }
-                )
+                    )
+                }
+
                 TabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = MaterialTheme.colorScheme.surface
@@ -223,6 +418,31 @@ fun MainScreen(
                         text = { Text("Gagal ($errorCount)", maxLines = 1) }
                     )
                 }
+
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(FileCategory.entries) { category ->
+                        FilterChip(
+                            selected = selectedCategory == category,
+                            onClick = { selectedCategory = category },
+                            label = { Text(category.label) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = categoryIcon(category),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             }
         },
         floatingActionButton = {
@@ -243,7 +463,8 @@ fun MainScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding),
-                tabIndex = selectedTab
+                tabIndex = selectedTab,
+                hasFilter = selectedCategory != FileCategory.ALL || searchQuery.isNotBlank()
             )
         } else {
             LazyColumn(
@@ -289,6 +510,32 @@ fun MainScreen(
         )
     }
 
+    if (showBatchDialog) {
+        BatchDownloadDialog(
+            defaultParts = settings.defaultParts,
+            onDismiss = { showBatchDialog = false },
+            onConfirm = { urls, parts ->
+                val count = engine.addBatchDownloads(urls, parts)
+                Toast.makeText(context, "$count tautan ditambahkan ke antrean", Toast.LENGTH_SHORT).show()
+                showBatchDialog = false
+            }
+        )
+    }
+
+    if (showSchedulerDialog) {
+        SchedulerDialog(
+            settings = settings,
+            onDismiss = { showSchedulerDialog = false },
+            onSave = { updated ->
+                engine.preferences.update { updated }
+                DownloadScheduler.applySchedule(context, updated)
+                val msg = if (updated.schedulerEnabled) "Jadwal unduhan diaktifkan" else "Jadwal unduhan dimatikan"
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                showSchedulerDialog = false
+            }
+        )
+    }
+
     refreshTarget?.let { target ->
         RefreshLinkDialog(
             task = target,
@@ -324,13 +571,30 @@ fun MainScreen(
     }
 }
 
+private fun categoryIcon(category: FileCategory): ImageVector {
+    return when (category) {
+        FileCategory.ALL -> Icons.Rounded.Apps
+        FileCategory.PROGRAMS -> Icons.Rounded.Android
+        FileCategory.VIDEOS -> Icons.Rounded.Movie
+        FileCategory.MUSIC -> Icons.Rounded.MusicNote
+        FileCategory.DOCUMENTS -> Icons.Rounded.Description
+        FileCategory.COMPRESSED -> Icons.Rounded.FolderZip
+        FileCategory.PHOTOS -> Icons.Rounded.Image
+        FileCategory.OTHERS -> Icons.Rounded.InsertDriveFile
+    }
+}
+
 @Composable
-private fun EmptyStateView(modifier: Modifier, tabIndex: Int) {
-    val message = when (tabIndex) {
-        1 -> "Tidak ada unduhan yang sedang berjalan."
-        2 -> "Belum ada file yang selesai diunduh."
-        3 -> "Tidak ada unduhan yang gagal."
-        else -> "Belum ada unduhan. Tekan tombol Tambah Link atau bagikan tautan dari browser."
+private fun EmptyStateView(modifier: Modifier, tabIndex: Int, hasFilter: Boolean) {
+    val message = if (hasFilter) {
+        "Tidak ada unduhan yang cocok dengan filter atau pencarian saat ini."
+    } else {
+        when (tabIndex) {
+            1 -> "Tidak ada unduhan yang sedang berjalan."
+            2 -> "Belum ada file yang selesai diunduh."
+            3 -> "Tidak ada unduhan yang gagal."
+            else -> "Belum ada unduhan. Tekan tombol Tambah Link atau bagikan tautan dari browser."
+        }
     }
     Column(
         modifier = modifier.padding(32.dp),
@@ -381,6 +645,22 @@ private fun DownloadItemCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = categoryIcon(task.category),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = task.fileName,
@@ -679,9 +959,156 @@ private fun AddDownloadDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Batal")
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
+}
+
+@Composable
+private fun BatchDownloadDialog(
+    defaultParts: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (urls: List<String>, parts: Int) -> Unit
+) {
+    var rawText by remember { mutableStateOf("") }
+    var parts by remember { mutableFloatStateOf(defaultParts.toFloat()) }
+
+    val validUrls = remember(rawText) {
+        rawText.lines()
+            .map { it.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Batch Download", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Tempel beberapa URL (1 URL per baris). Ditemukan: ${validUrls.size} link valid.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = rawText,
+                    onValueChange = { rawText = it },
+                    label = { Text("Daftar URL") },
+                    minLines = 5,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Column {
+                    Text("Parts per file: ${parts.toInt()}", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = parts,
+                        onValueChange = { parts = it },
+                        valueRange = 1f..8f,
+                        steps = 6
+                    )
+                }
             }
+        },
+        confirmButton = {
+            Button(
+                enabled = validUrls.isNotEmpty(),
+                onClick = { onConfirm(validUrls, parts.toInt()) }
+            ) {
+                Text("Unduh (${validUrls.size})")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
+}
+
+@Composable
+private fun SchedulerDialog(
+    settings: AppSettings,
+    onDismiss: () -> Unit,
+    onSave: (AppSettings) -> Unit
+) {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(settings.schedulerEnabled) }
+    var startHour by remember { mutableIntStateOf(settings.scheduleStartHour) }
+    var startMin by remember { mutableIntStateOf(settings.scheduleStartMinute) }
+    var stopHour by remember { mutableIntStateOf(settings.scheduleStopHour) }
+    var stopMin by remember { mutableIntStateOf(settings.scheduleStopMinute) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Jadwal Unduh Otomatis", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Aktifkan Jadwal Harian", fontWeight = FontWeight.Medium)
+                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                }
+                Text(
+                    text = "Cocok untuk mengunduh file besar di jam malam tanpa mengganggu aktivitas siang hari.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Jam Mulai")
+                    OutlinedButton(
+                        enabled = enabled,
+                        onClick = {
+                            TimePickerDialog(context, { _, h, m ->
+                                startHour = h
+                                startMin = m
+                            }, startHour, startMin, true).show()
+                        }
+                    ) {
+                        Text(String.format("%02d:%02d", startHour, startMin))
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Jam Berhenti")
+                    OutlinedButton(
+                        enabled = enabled,
+                        onClick = {
+                            TimePickerDialog(context, { _, h, m ->
+                                stopHour = h
+                                stopMin = m
+                            }, stopHour, stopMin, true).show()
+                        }
+                    ) {
+                        Text(String.format("%02d:%02d", stopHour, stopMin))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                onSave(
+                    settings.copy(
+                        schedulerEnabled = enabled,
+                        scheduleStartHour = startHour,
+                        scheduleStartMinute = startMin,
+                        scheduleStopHour = stopHour,
+                        scheduleStopMinute = stopMin
+                    )
+                )
+            }) {
+                Text("Simpan Jadwal")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
         }
     )
 }
@@ -751,9 +1178,7 @@ private fun DeleteDownloadDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(deleteFile) }) {
-                Text("Hapus")
-            }
+            Button(onClick = { onConfirm(deleteFile) }) { Text("Hapus") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Batal") }
@@ -771,6 +1196,7 @@ private fun SettingsSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -799,6 +1225,71 @@ private fun SettingsSheetContent(
                 steps = 1
             )
         }
+
+        HorizontalDivider()
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Batasi Kecepatan (Speed Limiter)", fontWeight = FontWeight.Medium)
+                Text(
+                    if (settings.speedLimitEnabled) "Batas aktif: ${settings.speedLimitKBps} KB/s" else "Kecepatan maksimal",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = settings.speedLimitEnabled,
+                onCheckedChange = { checked -> onUpdate { it.copy(speedLimitEnabled = checked) } }
+            )
+        }
+
+        if (settings.speedLimitEnabled) {
+            Slider(
+                value = settings.speedLimitKBps.toFloat(),
+                onValueChange = { v -> onUpdate { it.copy(speedLimitKBps = (v.toInt() / 64) * 64) } },
+                valueRange = 128f..10240f
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Khusus Wi-Fi (Wi-Fi Only)", fontWeight = FontWeight.Medium)
+                Text(
+                    "Jeda otomatis saat beralih ke data seluler",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = settings.wifiOnly,
+                onCheckedChange = { checked -> onUpdate { it.copy(wifiOnly = checked) } }
+            )
+        }
+
+        Column {
+            val batLabel = if (settings.minBatteryPercent == 0) {
+                "Batas Baterai Minimum: Nonaktif"
+            } else {
+                "Jeda Jika Baterai di Bawah: ${settings.minBatteryPercent}%"
+            }
+            Text(batLabel, style = MaterialTheme.typography.bodyMedium)
+            Slider(
+                value = settings.minBatteryPercent.toFloat(),
+                onValueChange = { v -> onUpdate { it.copy(minBatteryPercent = (v.toInt() / 5) * 5) } },
+                valueRange = 0f..50f,
+                steps = 9
+            )
+        }
+
+        HorizontalDivider()
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -855,7 +1346,7 @@ private fun SettingsSheetContent(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
     }
 }
 

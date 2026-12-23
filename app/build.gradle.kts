@@ -4,8 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val vCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 1
-val vName = System.getenv("APP_VERSION_NAME") ?: "1.0.1"
+val vCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 2
+val vName = System.getenv("APP_VERSION_NAME") ?: "2.0.1"
 
 android {
     namespace = "id.biz.suryadi.dmansyd"

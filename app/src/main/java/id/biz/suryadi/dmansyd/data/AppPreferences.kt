@@ -11,7 +11,16 @@ data class AppSettings(
     val maxConcurrent: Int = 2,
     val autoRetry: Boolean = true,
     val keepWakeLock: Boolean = true,
-    val subFolder: String = "DMan SYD"
+    val subFolder: String = "DMan SYD",
+    val wifiOnly: Boolean = false,
+    val minBatteryPercent: Int = 0,
+    val speedLimitEnabled: Boolean = false,
+    val speedLimitKBps: Int = 1024,
+    val schedulerEnabled: Boolean = false,
+    val scheduleStartHour: Int = 23,
+    val scheduleStartMinute: Int = 0,
+    val scheduleStopHour: Int = 6,
+    val scheduleStopMinute: Int = 0
 )
 
 class AppPreferences(context: Context) {
@@ -27,7 +36,16 @@ class AppPreferences(context: Context) {
             maxConcurrent = prefs.getInt("max_concurrent", 2).coerceIn(1, 3),
             autoRetry = prefs.getBoolean("auto_retry", true),
             keepWakeLock = prefs.getBoolean("keep_wakelock", true),
-            subFolder = prefs.getString("sub_folder", "DMan SYD")?.ifBlank { "DMan SYD" } ?: "DMan SYD"
+            subFolder = prefs.getString("sub_folder", "DMan SYD")?.ifBlank { "DMan SYD" } ?: "DMan SYD",
+            wifiOnly = prefs.getBoolean("wifi_only", false),
+            minBatteryPercent = prefs.getInt("min_battery_percent", 0).coerceIn(0, 50),
+            speedLimitEnabled = prefs.getBoolean("speed_limit_enabled", false),
+            speedLimitKBps = prefs.getInt("speed_limit_kbps", 1024).coerceIn(64, 20480),
+            schedulerEnabled = prefs.getBoolean("scheduler_enabled", false),
+            scheduleStartHour = prefs.getInt("schedule_start_hour", 23).coerceIn(0, 23),
+            scheduleStartMinute = prefs.getInt("schedule_start_minute", 0).coerceIn(0, 59),
+            scheduleStopHour = prefs.getInt("schedule_stop_hour", 6).coerceIn(0, 23),
+            scheduleStopMinute = prefs.getInt("schedule_stop_minute", 0).coerceIn(0, 59)
         )
     }
 
@@ -40,6 +58,15 @@ class AppPreferences(context: Context) {
             .putBoolean("auto_retry", updated.autoRetry)
             .putBoolean("keep_wakelock", updated.keepWakeLock)
             .putString("sub_folder", updated.subFolder.ifBlank { "DMan SYD" })
+            .putBoolean("wifi_only", updated.wifiOnly)
+            .putInt("min_battery_percent", updated.minBatteryPercent.coerceIn(0, 50))
+            .putBoolean("speed_limit_enabled", updated.speedLimitEnabled)
+            .putInt("speed_limit_kbps", updated.speedLimitKBps.coerceIn(64, 20480))
+            .putBoolean("scheduler_enabled", updated.schedulerEnabled)
+            .putInt("schedule_start_hour", updated.scheduleStartHour.coerceIn(0, 23))
+            .putInt("schedule_start_minute", updated.scheduleStartMinute.coerceIn(0, 59))
+            .putInt("schedule_stop_hour", updated.scheduleStopHour.coerceIn(0, 23))
+            .putInt("schedule_stop_minute", updated.scheduleStopMinute.coerceIn(0, 59))
             .apply()
         _settings.value = updated
     }

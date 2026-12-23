@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -15,6 +16,7 @@ import id.biz.suryadi.dmansyd.data.DownloadDatabaseHelper
 import id.biz.suryadi.dmansyd.model.DownloadPart
 import id.biz.suryadi.dmansyd.model.DownloadStatus
 import id.biz.suryadi.dmansyd.model.DownloadTask
+import id.biz.suryadi.dmansyd.model.FileCategory
 import id.biz.suryadi.dmansyd.service.DownloadService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +34,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -92,7 +96,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
 
     fun hasActiveDownloads(): Boolean = activeJobs.isNotEmpty()
 
-    fun addDownload(url: String, customFileName: String?, partCount: Int) {
+    fun addDownload(url: String, customFileName: String?, partCount: Int, startImmediately: Boolean = true) {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isBlank()) return
 
@@ -103,21 +107,44 @@ class DownloadEngine private constructor(private val appContext: Context) {
             ?: guessFileNameFromUrl(trimmedUrl)
         val safeName = sanitizeFileName(initialName)
 
-        val tempFile = File(tempDir, "dl_${System.currentTimeMillis()}.part")
+        val tempFile = File(tempDir, "dl_${System.currentTimeMillis()}_${(100..999).random()}.part")
         val task = DownloadTask(
             url = trimmedUrl,
             fileName = safeName,
             tempFilePath = tempFile.absolutePath,
-            status = DownloadStatus.QUEUED,
-            partCount = partCount.coerceIn(1, 8)
+            status = if (startImmediately) DownloadStatus.QUEUED else DownloadStatus.PAUSED,
+            partCount = partCount.coerceIn(1, 8),
+            category = FileCategory.detect(safeName)
         )
         val id = db.insertTask(task)
         refreshTaskList()
-        startOrQueue(id)
+        if (startImmediately) {
+            startOrQueue(id)
+        }
+    }
+
+    fun addBatchDownloads(urls: List<String>, partCount: Int): Int {
+        var added = 0
+        val cleaned = urls.map { it.trim() }
+            .filter { it.startsWith("http://") || it.startsWith("https://") }
+            .distinct()
+        for (url in cleaned) {
+            addDownload(url, null, partCount, startImmediately = true)
+            added++
+        }
+        return added
     }
 
     fun startOrQueue(id: Long) {
         if (activeJobs.containsKey(id)) return
+        val guardMsg = checkEnvironmentGuard()
+        if (guardMsg != null) {
+            val task = db.getTaskById(id) ?: return
+            db.updateTask(task.copy(status = DownloadStatus.PAUSED, errorMessage = guardMsg))
+            refreshTaskList()
+            return
+        }
+
         val maxConcurrent = preferences.settings.value.maxConcurrent
         if (activeJobs.size >= maxConcurrent) {
             val task = db.getTaskById(id) ?: return
@@ -128,23 +155,23 @@ class DownloadEngine private constructor(private val appContext: Context) {
         launchDownload(id)
     }
 
-    fun pauseDownload(id: Long) {
+    fun pauseDownload(id: Long, customMessage: String = "") {
         activeJobs.remove(id)?.cancel()
         speedMap.remove(id)
         val task = db.getTaskById(id) ?: return
         if (task.status != DownloadStatus.COMPLETED) {
-            db.updateTask(task.copy(status = DownloadStatus.PAUSED, errorMessage = ""))
+            db.updateTask(task.copy(status = DownloadStatus.PAUSED, errorMessage = customMessage))
         }
         refreshTaskList()
         scheduleNextQueued()
     }
 
-    fun pauseAll() {
+    fun pauseAll(customMessage: String = "") {
         val runningIds = activeJobs.keys.toList()
-        runningIds.forEach { pauseDownload(it) }
+        runningIds.forEach { pauseDownload(it, customMessage) }
         db.getAllTasks()
             .filter { it.status == DownloadStatus.QUEUED }
-            .forEach { db.updateTask(it.copy(status = DownloadStatus.PAUSED)) }
+            .forEach { db.updateTask(it.copy(status = DownloadStatus.PAUSED, errorMessage = customMessage)) }
         refreshTaskList()
     }
 
@@ -152,6 +179,13 @@ class DownloadEngine private constructor(private val appContext: Context) {
         db.getAllTasks()
             .filter { it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.ERROR }
             .forEach { startOrQueue(it.id) }
+    }
+
+    fun clearFinished(): Int {
+        val finished = db.getAllTasks().filter { it.status == DownloadStatus.COMPLETED }
+        finished.forEach { db.deleteTask(it.id) }
+        refreshTaskList()
+        return finished.size
     }
 
     fun refreshLink(id: Long, newUrl: String) {
@@ -195,7 +229,74 @@ class DownloadEngine private constructor(private val appContext: Context) {
         scheduleNextQueued()
     }
 
+    fun exportTasksToJson(): String {
+        val root = JSONObject()
+        root.put("app", "DMan SYD")
+        root.put("version", 2)
+        root.put("exportedAt", System.currentTimeMillis())
+
+        val arr = JSONArray()
+        for (task in db.getAllTasks()) {
+            val obj = JSONObject().apply {
+                put("url", task.url)
+                put("fileName", task.fileName)
+                put("partCount", task.partCount)
+                put("category", task.category.name)
+            }
+            arr.put(obj)
+        }
+        root.put("downloads", arr)
+        return root.toString(2)
+    }
+
+    fun importTasksFromJson(jsonText: String): Int {
+        val existingUrls = db.getAllTasks().map { it.url }.toSet()
+        val root = JSONObject(jsonText)
+        val arr = root.optJSONArray("downloads") ?: return 0
+        var imported = 0
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val url = obj.optString("url").trim()
+            if (url.isBlank() || existingUrls.contains(url)) continue
+            val name = obj.optString("fileName").trim().ifBlank { null }
+            val parts = obj.optInt("partCount", preferences.settings.value.defaultParts).coerceIn(1, 8)
+            addDownload(url, name, parts, startImmediately = false)
+            imported++
+        }
+        return imported
+    }
+
+    private fun checkEnvironmentGuard(): String? {
+        val settings = preferences.settings.value
+        if (settings.wifiOnly && !isWifiConnected()) {
+            return "Mode Wi-Fi Only aktif. Menunggu jaringan Wi-Fi."
+        }
+        if (settings.minBatteryPercent > 0) {
+            val level = getBatteryPercent()
+            if (level in 1..settings.minBatteryPercent) {
+                return "Baterai rendah ($level%). Unduhan dijeda otomatis."
+            }
+        }
+        return null
+    }
+
+    private fun isWifiConnected(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    private fun getBatteryPercent(): Int {
+        val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+        return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+    }
+
     private fun scheduleNextQueued() {
+        if (checkEnvironmentGuard() != null) {
+            DownloadService.syncState(appContext)
+            return
+        }
         val maxConcurrent = preferences.settings.value.maxConcurrent
         if (activeJobs.size < maxConcurrent) {
             val next = db.getAllTasks().lastOrNull { it.status == DownloadStatus.QUEUED }
@@ -212,7 +313,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
                 DownloadService.syncState(appContext)
                 executeDownload(id)
             } catch (_: CancellationException) {
-                // Dibatalkan oleh user (Pause / Hapus)
+                // Dibatalkan oleh user (Pause / Guard / Hapus)
             } catch (e: Exception) {
                 val current = db.getTaskById(id)
                 if (current != null && current.status != DownloadStatus.PAUSED && current.status != DownloadStatus.COMPLETED) {
@@ -242,6 +343,12 @@ class DownloadEngine private constructor(private val appContext: Context) {
         while (attempt < maxRetries) {
             attempt++
             try {
+                val guardMsg = checkEnvironmentGuard()
+                if (guardMsg != null) {
+                    pauseDownload(id, guardMsg)
+                    return
+                }
+
                 task = db.getTaskById(id) ?: return
                 val tempFile = File(task.tempFilePath)
                 tempFile.parentFile?.mkdirs()
@@ -262,6 +369,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
 
                     task = task.copy(
                         fileName = resolvedName,
+                        category = FileCategory.detect(resolvedName),
                         totalBytes = probe.totalBytes,
                         isResumable = probe.isResumable,
                         status = DownloadStatus.DOWNLOADING,
@@ -319,6 +427,17 @@ class DownloadEngine private constructor(private val appContext: Context) {
                 refreshTaskList()
                 waitForNetworkAndDelay(waitSec * 1000L)
             }
+        }
+    }
+
+    private suspend fun throttleBytes(bytesJustRead: Int, activeStreams: Int) {
+        val settings = preferences.settings.value
+        if (!settings.speedLimitEnabled || bytesJustRead <= 0) return
+        val limitBytesPerSec = settings.speedLimitKBps.toLong() * 1024L
+        val perStreamLimit = (limitBytesPerSec / activeStreams.coerceAtLeast(1)).coerceAtLeast(8192L)
+        val expectedMs = (bytesJustRead * 1000L) / perStreamLimit
+        if (expectedMs > 0L) {
+            delay(expectedMs)
         }
     }
 
@@ -413,8 +532,17 @@ class DownloadEngine private constructor(private val appContext: Context) {
         val monitorJob = launch(Dispatchers.IO) {
             var lastBytes = totalDownloaded.get()
             var lastTime = System.currentTimeMillis()
+            var ticks = 0
             while (isActive) {
                 delay(500L)
+                ticks++
+                if (ticks % 4 == 0) {
+                    val guardMsg = checkEnvironmentGuard()
+                    if (guardMsg != null) {
+                        pauseDownload(task.id, guardMsg)
+                        return@launch
+                    }
+                }
                 val now = System.currentTimeMillis()
                 val currentBytes = totalDownloaded.get()
                 val deltaBytes = (currentBytes - lastBytes).coerceAtLeast(0L)
@@ -434,6 +562,8 @@ class DownloadEngine private constructor(private val appContext: Context) {
                 refreshTaskList()
             }
         }
+
+        val activeStreamCount = parts.size * activeJobs.size.coerceAtLeast(1)
 
         try {
             val jobs = parts.mapIndexed { idx, part ->
@@ -468,6 +598,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
                                     remaining -= toWrite
                                     partProgress[idx].addAndGet(toWrite.toLong())
                                     totalDownloaded.addAndGet(toWrite.toLong())
+                                    throttleBytes(toWrite, activeStreamCount)
                                 }
                             }
                         }
@@ -502,8 +633,17 @@ class DownloadEngine private constructor(private val appContext: Context) {
         val monitorJob = launch(Dispatchers.IO) {
             var lastBytes = totalDownloaded.get()
             var lastTime = System.currentTimeMillis()
+            var ticks = 0
             while (isActive) {
                 delay(500L)
+                ticks++
+                if (ticks % 4 == 0) {
+                    val guardMsg = checkEnvironmentGuard()
+                    if (guardMsg != null) {
+                        pauseDownload(task.id, guardMsg)
+                        return@launch
+                    }
+                }
                 val now = System.currentTimeMillis()
                 val currentBytes = totalDownloaded.get()
                 val deltaBytes = (currentBytes - lastBytes).coerceAtLeast(0L)
@@ -520,6 +660,8 @@ class DownloadEngine private constructor(private val appContext: Context) {
             }
         }
 
+        val activeStreamCount = activeJobs.size.coerceAtLeast(1)
+
         try {
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful && resp.code != 206) {
@@ -532,11 +674,12 @@ class DownloadEngine private constructor(private val appContext: Context) {
                 body.byteStream().use { input ->
                     FileOutputStream(tempFile, append).use { output ->
                         val buffer = ByteArray(32 * 1024)
-                        var read: Int
+                        var read = 0
                         while (input.read(buffer).also { read = it } != -1) {
                             if (!isActive) throw CancellationException()
                             output.write(buffer, 0, read)
                             totalDownloaded.addAndGet(read.toLong())
+                            throttleBytes(read, activeStreamCount)
                         }
                     }
                 }
