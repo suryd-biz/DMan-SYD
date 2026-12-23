@@ -141,6 +141,7 @@ fun MainScreen(
     var showSchedulerDialog by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
+    var showExitDialog by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
 
     var prefillUrl by remember { mutableStateOf("") }
@@ -453,7 +454,7 @@ fun MainScreen(
                                         },
                                         onClick = {
                                             showTopMenu = false
-                                            onExitApp()
+                                            showExitDialog = true
                                         }
                                     )
                                 }
@@ -637,6 +638,27 @@ fun MainScreen(
                 onUpdate = { transform -> engine.preferences.update(transform) }
             )
         }
+    }
+
+    if (showExitDialog) {
+        AlertDialog(
+            onDismissRequest = { showExitDialog = false },
+            title = { Text("Keluar dari DMan SYD?") },
+            text = { Text("Apakah Anda yakin ingin menutup aplikasi?") },
+            confirmButton = {
+                Button(onClick = {
+                    showExitDialog = false
+                    onExitApp()
+                }) {
+                    Text("Keluar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExitDialog = false }) {
+                    Text("Batal")
+                }
+            }
+        )
     }
 }
 
