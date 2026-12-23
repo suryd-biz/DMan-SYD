@@ -460,7 +460,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
                                 raf.seek(rangeStart)
                                 val buffer = ByteArray(32 * 1024)
                                 var remaining = part.endByte - rangeStart + 1L
-                                var read: 0
+                                var read = 0
                                 while (remaining > 0L && input.read(buffer).also { read = it } != -1) {
                                     if (!isActive) throw CancellationException()
                                     val toWrite = minOf(read.toLong(), remaining).toInt()
