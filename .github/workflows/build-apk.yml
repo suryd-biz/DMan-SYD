@@ -45,9 +45,11 @@ jobs:
           mkdir -p output_apk
           cp app/build/outputs/apk/release/app-release.apk "output_apk/DMan-SYD-v1.0.${{ github.run_number }}.apk"
 
-      - name: Upload Signed APK
-        uses: actions/upload-artifact@v5
+      - name: Upload APK ke GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: DMan-SYD-v1.0.${{ github.run_number }}
-          path: output_apk/DMan-SYD-v1.0.${{ github.run_number }}.apk
-          retention-days: 14
+          tag_name: v1.0.${{ github.run_number }}
+          name: DMan SYD v1.0.${{ github.run_number }}
+          files: output_apk/DMan-SYD-v1.0.${{ github.run_number }}.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
