@@ -41,6 +41,15 @@ enum class SortOption(val label: String) {
     SIZE_DESC("Ukuran Terbesar")
 }
 
+data class BrowserDownloadRequest(
+    val url: String,
+    val suggestedFileName: String,
+    val cookie: String = "",
+    val referer: String = "",
+    val userAgent: String = "",
+    val contentLength: Long = -1L
+)
+
 data class DownloadPart(
     val downloadId: Long,
     val partIndex: Int,
@@ -69,6 +78,9 @@ data class DownloadTask(
     val speedBytesPerSec: Long = 0L,
     val errorMessage: String = "",
     val category: FileCategory = FileCategory.OTHERS,
+    val cookie: String = "",
+    val referer: String = "",
+    val userAgent: String = "",
     val createdAt: Long = System.currentTimeMillis()
 ) {
     val progress: Float

@@ -10,7 +10,7 @@ import id.biz.suryadi.dmansyd.model.DownloadTask
 import id.biz.suryadi.dmansyd.model.FileCategory
 
 class DownloadDatabaseHelper(context: Context) :
-    SQLiteOpenHelper(context, "dman_syd.db", null, 2) {
+    SQLiteOpenHelper(context, "dman_syd.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -28,6 +28,9 @@ class DownloadDatabaseHelper(context: Context) :
                 part_count INTEGER NOT NULL DEFAULT 4,
                 error_message TEXT NOT NULL DEFAULT '',
                 category TEXT NOT NULL DEFAULT 'OTHERS',
+                cookie TEXT NOT NULL DEFAULT '',
+                referer TEXT NOT NULL DEFAULT '',
+                user_agent TEXT NOT NULL DEFAULT '',
                 created_at INTEGER NOT NULL
             )
             """.trimIndent()
@@ -52,6 +55,11 @@ class DownloadDatabaseHelper(context: Context) :
                 db.execSQL("ALTER TABLE downloads ADD COLUMN category TEXT NOT NULL DEFAULT 'OTHERS'")
             }
         }
+        if (oldVersion < 3) {
+            runCatching { db.execSQL("ALTER TABLE downloads ADD COLUMN cookie TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE downloads ADD COLUMN referer TEXT NOT NULL DEFAULT ''") }
+            runCatching { db.execSQL("ALTER TABLE downloads ADD COLUMN user_agent TEXT NOT NULL DEFAULT ''") }
+        }
     }
 
     @Synchronized
@@ -68,6 +76,9 @@ class DownloadDatabaseHelper(context: Context) :
             put("part_count", task.partCount)
             put("error_message", task.errorMessage)
             put("category", task.category.name)
+            put("cookie", task.cookie)
+            put("referer", task.referer)
+            put("user_agent", task.userAgent)
             put("created_at", task.createdAt)
         }
         return writableDatabase.insert("downloads", null, values)
@@ -87,8 +98,16 @@ class DownloadDatabaseHelper(context: Context) :
             put("part_count", task.partCount)
             put("error_message", task.errorMessage)
             put("category", task.category.name)
+            put("cookie", task.cookie)
+            put("referer", task.referer)
+            put("user_agent", task.userAgent)
         }
         writableDatabase.update("downloads", values, "id = ?", arrayOf(task.id.toString()))
+    }
+
+    private fun readStringSafe(cursor: android.database.Cursor, col: String): String {
+        val idx = cursor.getColumnIndex(col)
+        return if (idx >= 0) cursor.getString(idx).orEmpty() else ""
     }
 
     @Synchronized
@@ -108,9 +127,8 @@ class DownloadDatabaseHelper(context: Context) :
                 val status = runCatching { DownloadStatus.valueOf(statusName) }
                     .getOrDefault(DownloadStatus.PAUSED)
                 val fileName = cursor.getString(cursor.getColumnIndexOrThrow("file_name"))
-                val catIdx = cursor.getColumnIndex("category")
-                val rawCat = if (catIdx >= 0) cursor.getString(catIdx) else null
-                val category = runCatching { FileCategory.valueOf(rawCat ?: "") }
+                val rawCat = readStringSafe(cursor, "category")
+                val category = runCatching { FileCategory.valueOf(rawCat) }
                     .getOrElse { FileCategory.detect(fileName) }
                 val resolvedCategory = if (category == FileCategory.OTHERS || category == FileCategory.ALL) {
                     FileCategory.detect(fileName)
@@ -132,6 +150,9 @@ class DownloadDatabaseHelper(context: Context) :
                         partCount = cursor.getInt(cursor.getColumnIndexOrThrow("part_count")),
                         errorMessage = cursor.getString(cursor.getColumnIndexOrThrow("error_message")),
                         category = resolvedCategory,
+                        cookie = readStringSafe(cursor, "cookie"),
+                        referer = readStringSafe(cursor, "referer"),
+                        userAgent = readStringSafe(cursor, "user_agent"),
                         createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at"))
                     )
                 )
@@ -156,9 +177,8 @@ class DownloadDatabaseHelper(context: Context) :
                 val status = runCatching { DownloadStatus.valueOf(statusName) }
                     .getOrDefault(DownloadStatus.PAUSED)
                 val fileName = cursor.getString(cursor.getColumnIndexOrThrow("file_name"))
-                val catIdx = cursor.getColumnIndex("category")
-                val rawCat = if (catIdx >= 0) cursor.getString(catIdx) else null
-                val category = runCatching { FileCategory.valueOf(rawCat ?: "") }
+                val rawCat = readStringSafe(cursor, "category")
+                val category = runCatching { FileCategory.valueOf(rawCat) }
                     .getOrElse { FileCategory.detect(fileName) }
 
                 return DownloadTask(
@@ -174,6 +194,9 @@ class DownloadDatabaseHelper(context: Context) :
                     partCount = cursor.getInt(cursor.getColumnIndexOrThrow("part_count")),
                     errorMessage = cursor.getString(cursor.getColumnIndexOrThrow("error_message")),
                     category = category,
+                    cookie = readStringSafe(cursor, "cookie"),
+                    referer = readStringSafe(cursor, "referer"),
+                    userAgent = readStringSafe(cursor, "user_agent"),
                     createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at"))
                 )
             }

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MoreVert
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -106,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import id.biz.suryadi.dmansyd.BuildConfig
 import id.biz.suryadi.dmansyd.data.AppSettings
 import id.biz.suryadi.dmansyd.engine.DownloadEngine
+import id.biz.suryadi.dmansyd.model.BrowserDownloadRequest
 import id.biz.suryadi.dmansyd.model.DownloadStatus
 import id.biz.suryadi.dmansyd.model.DownloadTask
 import id.biz.suryadi.dmansyd.model.FileCategory
@@ -117,11 +120,15 @@ import id.biz.suryadi.dmansyd.service.DownloadScheduler
 fun MainScreen(
     engine: DownloadEngine,
     sharedUrl: String?,
-    onSharedUrlConsumed: () -> Unit
+    onSharedUrlConsumed: () -> Unit,
+    onExitApp: () -> Unit
 ) {
     val context = LocalContext.current
     val tasks by engine.tasks.collectAsState()
     val settings by engine.preferences.settings.collectAsState()
+
+    var showBrowser by remember { mutableStateOf(false) }
+    var browserPendingDownload by remember { mutableStateOf<BrowserDownloadRequest?>(null) }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var selectedCategory by remember { mutableStateOf(FileCategory.ALL) }
@@ -174,9 +181,44 @@ fun MainScreen(
     LaunchedEffect(sharedUrl) {
         if (!sharedUrl.isNullOrBlank()) {
             prefillUrl = sharedUrl
+            showBrowser = false
             showAddDialog = true
             onSharedUrlConsumed()
         }
+    }
+
+    if (showBrowser) {
+        BrowserScreen(
+            onClose = { showBrowser = false },
+            onDownloadIntercepted = { req ->
+                browserPendingDownload = req
+            }
+        )
+
+        browserPendingDownload?.let { req ->
+            BrowserDownloadConfirmDialog(
+                request = req,
+                defaultParts = settings.defaultParts,
+                onDismiss = { browserPendingDownload = null },
+                onConfirm = { fileName, parts, goToDownloads ->
+                    engine.addDownload(
+                        url = req.url,
+                        customFileName = fileName,
+                        partCount = parts,
+                        startImmediately = true,
+                        cookie = req.cookie,
+                        referer = req.referer,
+                        userAgent = req.userAgent
+                    )
+                    browserPendingDownload = null
+                    Toast.makeText(context, "Unduhan dimulai di DMan SYD", Toast.LENGTH_SHORT).show()
+                    if (goToDownloads) {
+                        showBrowser = false
+                    }
+                }
+            )
+        }
+        return
     }
 
     val allCount = tasks.size
@@ -258,7 +300,7 @@ fun MainScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 val subtitleParts = buildList {
-                                    add("Download/${settings.subFolder}")
+                                    add("Download Manager")
                                     if (settings.speedLimitEnabled) add("Limit ${settings.speedLimitKBps} KB/s")
                                     if (settings.wifiOnly) add("Wi-Fi Only")
                                     if (settings.schedulerEnabled) add("Terjadwal")
@@ -277,6 +319,9 @@ fun MainScreen(
                             titleContentColor = MaterialTheme.colorScheme.onSurface
                         ),
                         actions = {
+                            IconButton(onClick = { showBrowser = true }) {
+                                Icon(Icons.Rounded.Language, contentDescription = "Browser Bawaan")
+                            }
                             IconButton(onClick = { searchActive = true }) {
                                 Icon(Icons.Rounded.Search, contentDescription = "Cari")
                             }
@@ -304,14 +349,6 @@ fun MainScreen(
                                     }
                                 }
                             }
-                            IconButton(onClick = {
-                                engine.preferences.update { it.copy(isDarkMode = !it.isDarkMode) }
-                            }) {
-                                Icon(
-                                    imageVector = if (settings.isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                    contentDescription = "Ganti Tema"
-                                )
-                            }
                             Box {
                                 IconButton(onClick = { showTopMenu = true }) {
                                     Icon(Icons.Rounded.MoreVert, contentDescription = "Menu")
@@ -320,6 +357,14 @@ fun MainScreen(
                                     expanded = showTopMenu,
                                     onDismissRequest = { showTopMenu = false }
                                 ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Browser Bawaan") },
+                                        leadingIcon = { Icon(Icons.Rounded.Language, null) },
+                                        onClick = {
+                                            showTopMenu = false
+                                            showBrowser = true
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         text = { Text("Batch Download") },
                                         leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null) },
@@ -334,6 +379,19 @@ fun MainScreen(
                                         onClick = {
                                             showTopMenu = false
                                             showSchedulerDialog = true
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (settings.isDarkMode) "Mode Terang" else "Mode Gelap") },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (settings.isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                                null
+                                            )
+                                        },
+                                        onClick = {
+                                            showTopMenu = false
+                                            engine.preferences.update { it.copy(isDarkMode = !it.isDarkMode) }
                                         }
                                     )
                                     DropdownMenuItem(
@@ -385,6 +443,17 @@ fun MainScreen(
                                         onClick = {
                                             showTopMenu = false
                                             importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                        }
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text("Keluar", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.PowerSettingsNew, null, tint = MaterialTheme.colorScheme.error)
+                                        },
+                                        onClick = {
+                                            showTopMenu = false
+                                            onExitApp()
                                         }
                                     )
                                 }
@@ -571,6 +640,68 @@ fun MainScreen(
     }
 }
 
+@Composable
+private fun BrowserDownloadConfirmDialog(
+    request: BrowserDownloadRequest,
+    defaultParts: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (fileName: String, parts: Int, goToDownloads: Boolean) -> Unit
+) {
+    var fileName by remember(request.url) { mutableStateOf(request.suggestedFileName) }
+    var parts by remember { mutableFloatStateOf(defaultParts.toFloat()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Unduh File dari Browser", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (request.contentLength > 0L) {
+                        "Ukuran terdeteksi: ${formatBytes(request.contentLength)} (Cookie & sesi otomatis disertakan)"
+                    } else {
+                        "Cookie & sesi login browser otomatis disertakan."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text("Nama File") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Column {
+                    Text("Jumlah Koneksi (Parts): ${parts.toInt()}", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = parts,
+                        onValueChange = { parts = it },
+                        valueRange = 1f..8f,
+                        steps = 6
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(fileName.trim().ifBlank { request.suggestedFileName }, parts.toInt(), true) }
+            ) {
+                Text("Unduh & Lihat")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onDismiss) { Text("Batal") }
+                TextButton(
+                    onClick = { onConfirm(fileName.trim().ifBlank { request.suggestedFileName }, parts.toInt(), false) }
+                ) {
+                    Text("Unduh di Latar")
+                }
+            }
+        }
+    )
+}
+
 private fun categoryIcon(category: FileCategory): ImageVector {
     return when (category) {
         FileCategory.ALL -> Icons.Rounded.Apps
@@ -593,7 +724,7 @@ private fun EmptyStateView(modifier: Modifier, tabIndex: Int, hasFilter: Boolean
             1 -> "Tidak ada unduhan yang sedang berjalan."
             2 -> "Belum ada file yang selesai diunduh."
             3 -> "Tidak ada unduhan yang gagal."
-            else -> "Belum ada unduhan. Tekan tombol Tambah Link atau bagikan tautan dari browser."
+            else -> "Belum ada unduhan. Tekan Tambah Link atau buka Browser Bawaan (ikon bola dunia di atas)."
         }
     }
     Column(

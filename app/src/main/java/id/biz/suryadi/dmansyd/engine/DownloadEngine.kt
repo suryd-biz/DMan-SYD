@@ -96,7 +96,15 @@ class DownloadEngine private constructor(private val appContext: Context) {
 
     fun hasActiveDownloads(): Boolean = activeJobs.isNotEmpty()
 
-    fun addDownload(url: String, customFileName: String?, partCount: Int, startImmediately: Boolean = true) {
+    fun addDownload(
+        url: String,
+        customFileName: String?,
+        partCount: Int,
+        startImmediately: Boolean = true,
+        cookie: String = "",
+        referer: String = "",
+        userAgent: String = ""
+    ) {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isBlank()) return
 
@@ -114,7 +122,10 @@ class DownloadEngine private constructor(private val appContext: Context) {
             tempFilePath = tempFile.absolutePath,
             status = if (startImmediately) DownloadStatus.QUEUED else DownloadStatus.PAUSED,
             partCount = partCount.coerceIn(1, 8),
-            category = FileCategory.detect(safeName)
+            category = FileCategory.detect(safeName),
+            cookie = cookie.trim(),
+            referer = referer.trim(),
+            userAgent = userAgent.trim()
         )
         val id = db.insertTask(task)
         refreshTaskList()
@@ -232,7 +243,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
     fun exportTasksToJson(): String {
         val root = JSONObject()
         root.put("app", "DMan SYD")
-        root.put("version", 2)
+        root.put("version", 3)
         root.put("exportedAt", System.currentTimeMillis())
 
         val arr = JSONArray()
@@ -264,6 +275,18 @@ class DownloadEngine private constructor(private val appContext: Context) {
             imported++
         }
         return imported
+    }
+
+    private fun applyHeaders(builder: Request.Builder, task: DownloadTask): Request.Builder {
+        val ua = task.userAgent.ifBlank { USER_AGENT }
+        builder.header("User-Agent", ua)
+        if (task.cookie.isNotBlank()) {
+            builder.header("Cookie", task.cookie)
+        }
+        if (task.referer.isNotBlank()) {
+            builder.header("Referer", task.referer)
+        }
+        return builder
     }
 
     private fun checkEnvironmentGuard(): String? {
@@ -360,7 +383,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
                     db.updateTask(task.copy(status = DownloadStatus.PROBING, errorMessage = ""))
                     refreshTaskList()
 
-                    val probe = probeUrl(task.url)
+                    val probe = probeUrl(task)
                     val resolvedName = if (task.fileName.startsWith("download_") && probe.fileName != null) {
                         sanitizeFileName(probe.fileName)
                     } else {
@@ -463,10 +486,8 @@ class DownloadEngine private constructor(private val appContext: Context) {
         val fileName: String?
     )
 
-    private fun probeUrl(url: String): ProbeResult {
-        val rangeReq = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
+    private fun probeUrl(task: DownloadTask): ProbeResult {
+        val rangeReq = applyHeaders(Request.Builder().url(task.url), task)
             .header("Range", "bytes=0-0")
             .get()
             .build()
@@ -489,9 +510,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
             }
         }
 
-        val headReq = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
+        val headReq = applyHeaders(Request.Builder().url(task.url), task)
             .head()
             .build()
 
@@ -573,9 +592,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
                     val rangeStart = part.startByte + currentOffset
                     if (rangeStart > part.endByte) return@async
 
-                    val req = Request.Builder()
-                        .url(task.url)
-                        .header("User-Agent", USER_AGENT)
+                    val req = applyHeaders(Request.Builder().url(task.url), task)
                         .header("Range", "bytes=$rangeStart-${part.endByte}")
                         .get()
                         .build()
@@ -621,9 +638,7 @@ class DownloadEngine private constructor(private val appContext: Context) {
 
     private suspend fun downloadSinglePart(task: DownloadTask, tempFile: File) = coroutineScope {
         val existingBytes = if (task.isResumable && tempFile.exists()) tempFile.length() else 0L
-        val reqBuilder = Request.Builder()
-            .url(task.url)
-            .header("User-Agent", USER_AGENT)
+        val reqBuilder = applyHeaders(Request.Builder().url(task.url), task)
         if (task.isResumable && existingBytes > 0L) {
             reqBuilder.header("Range", "bytes=$existingBytes-")
         }

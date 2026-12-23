@@ -55,7 +55,8 @@ class MainActivity : ComponentActivity() {
                 MainScreen(
                     engine = engine,
                     sharedUrl = sharedUrlState.value,
-                    onSharedUrlConsumed = { sharedUrlState.value = null }
+                    onSharedUrlConsumed = { sharedUrlState.value = null },
+                    onExitApp = { finish() }
                 )
             }
         }
